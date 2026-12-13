@@ -101,7 +101,7 @@ Program Studi S1 Elektronika dan Instrumentasi, FMIPA Universitas Gadjah Mada (2
 
 | Nama Anggota | NIM | Kontribusi |
 | :--- | :--- | :--- |
-| **M. Shiradjuddin Rasyid A.** | 24/535165/PA/22700 |  |Perancangan model 3D mekanik *chamber* (`3D CAD/`), dokumentasi teknis, analisis evaluasi, dan pembuatan video demonstrasi.
+| **M. Shiradjuddin Rasyid A.** | 24/535165/PA/22700 | Perancangan model 3D mekanik *chamber* (`3D CAD/`), dokumentasi teknis, analisis evaluasi, dan pembuatan video demonstrasi. |
 | **Samuel Marcel J. P** | 24/541509/PA/22977 | Perancangan skematik dan layout PCB KiCad (`PCB CPS/`), serta perakitan rangkaian elektronik L298N, sensor, dan aktuator. |
 | **Zahira Nur Chamila** | 24/543941/PA/23114 | Pengembangan *Web Dashboard* (`Telemetry/dashboard.html`), pengujian performa sistem, dan pengambilan data. |
 | **Arrindra Alivia Rachma** | 24/542123/PA/23011 | Perancangan algoritma *Split-Range PID*, pengembangan *firmware* ESP32 (`PID_Chamber_CPS.ino`), dan integrasi protokol MQTT. |
