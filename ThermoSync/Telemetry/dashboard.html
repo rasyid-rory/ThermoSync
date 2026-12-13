@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Thermal Chamber Telemetry - ESP32 MQTT</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --heat: #f97316;
+      --cool: #06b6d4;
+      --ok: #22c55e;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); }
+    .container { max-width: 1150px; margin: 0 auto; display: grid; gap: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    .header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+    .header h1 { margin: 0; font-size: 1.2rem; }
+    .badge { padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; background: #334155; }
+    .badge.connected { background: rgba(34, 197, 94, 0.2); color: var(--ok); border: 1px solid var(--ok); }
+    .badge.disconnected { background: rgba(239, 68, 68, 0.2); color: var(--err); border: 1px solid var(--err); }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+    .field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 150px; }
+    label { font-size: 0.78rem; color: var(--muted); }
+    input, select, button {
+      padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border);
+      background: #0f172a; color: var(--text); font-size: 0.9rem;
+    }
+    button { background: var(--primary); border: none; font-weight: 600; cursor: pointer; }
+    button:hover { opacity: 0.9; }
+    button.danger { background: var(--err); }
+    button.secondary { background: #475569; }
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+    .metric-box { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+    .metric-title { font-size: 0.78rem; color: var(--muted); }
+    .metric-val { font-size: 1.5rem; font-weight: 700; margin-top: 4px; }
+    .metric-sub { font-size: 0.75rem; color: var(--muted); margin-top: 4px; }
+    .grid-2 { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
+    @media (max-width: 850px) { .grid-2 { grid-template-columns: 1fr; } }
+    .chart-wrap { position: relative; height: 320px; width: 100%; }
+    .ctrl-group { display: grid; gap: 12px; }
+    .ctrl-row { display: flex; gap: 8px; align-items: end; }
+    .ctrl-row input { width: 100%; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Header & Koneksi MQTT -->
+    <div class="card">
+      <div class="header" style="margin-bottom: 12px;">
+        <h1>Thermal Chamber Telemetry (ESP32 + L298N)</h1>
+        <span id="statusBadge" class="badge disconnected">Disconnected</span>
+      </div>
+      <div class="row">
+        <div class="field" style="flex: 2;">
+          <label>Broker URL (WebSocket)</label>
+          <input id="brokerUrl" type="text" value="wss://broker.emqx.io:8084/mqtt" />
+        </div>
+        <div class="field" style="flex: 2;">
+          <label>Topic Prefix (samakan dengan ESP32)</label>
+          <input id="topicPrefix" type="text" value="cps/chamber/lab_01" />
+        </div>
+        <button id="btnConnect" onclick="toggleConnect()">Connect</button>
+      </div>
+    </div>
+
+    <!-- Kartu Indikator Utama -->
+    <div class="metrics">
+      <div class="metric-box">
+        <div class="metric-title">Suhu Chamber (<span id="valSrc">-</span>)</div>
+        <div class="metric-val" id="valTemp">-- °C</div>
+        <div class="metric-sub" id="valSensors">SHT31: -- | DHT11: --</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-title">Target Setpoint (SP)</div>
+        <div class="metric-val" id="valSp" style="color: #60a5fa;">-- °C</div>
+        <div class="metric-sub">Mode: <strong id="valMode">--</strong></div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-title">Output PID</div>
+        <div class="metric-val" id="valPid">-- %</div>
+        <div class="metric-sub" id="valTunings">Kp:-- Ki:-- Kd:--</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-title">Pemanas PTC (OUT3/4)</div>
+        <div class="metric-val" id="valPtc" style="color: var(--heat);">0 / 255</div>
+        <div class="metric-sub" id="valMaxPtc">Max PTC: 255</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-title">Kipas Pendingin (OUT1/2)</div>
+        <div class="metric-val" id="valFan" style="color: var(--cool);">0 / 255</div>
+        <div class="metric-sub" id="valMinFan">Min Fan: 75</div>
+      </div>
+    </div>
+
+    <!-- Grafik & Panel Kontrol -->
+    <div class="grid-2">
+      <div class="card">
+        <div class="header" style="margin-bottom: 8px;">
+          <strong>Grafik Suhu & Aktuator Real-Time</strong>
+          <button class="secondary" onclick="clearChart()" style="padding: 4px 10px; font-size: 0.8rem;">Reset Grafik</button>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="telemetryChart"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <strong style="display:block; margin-bottom: 12px;">Kontrol & Tuning ESP32</strong>
+        <div class="ctrl-group">
+          <div class="ctrl-row">
+            <div class="field">
+              <label>Setpoint Suhu (10 - 60 °C)</label>
+              <input id="inSp" type="number" step="0.5" min="10" max="60" value="35.0" />
+            </div>
+            <button onclick="sendCmd('SP=' + document.getElementById('inSp').value)">Set SP</button>
+          </div>
+
+          <div class="ctrl-row">
+            <button style="flex:1;" onclick="sendCmd('MODE=AUTO')">Mode AUTO (PID)</button>
+            <button class="secondary" style="flex:1;" onclick="sendCmd('MODE=MAN')">Mode MANUAL</button>
+          </div>
+
+          <div class="ctrl-row">
+            <div class="field">
+              <label>PWM PTC Manual (0 - 255)</label>
+              <input id="inPtc" type="number" min="0" max="255" value="0" />
+            </div>
+            <button style="background: var(--heat);" onclick="sendCmd('PTC=' + document.getElementById('inPtc').value)">Kirim PTC</button>
+          </div>
+
+          <div class="ctrl-row">
+            <div class="field">
+              <label>PWM Kipas Manual (0 - 255)</label>
+              <input id="inFan" type="number" min="0" max="255" value="0" />
+            </div>
+            <button style="background: var(--cool); color: #0f172a;" onclick="sendCmd('FAN=' + document.getElementById('inFan').value)">Kirim Fan</button>
+          </div>
+
+          <div class="ctrl-row">
+            <div class="field" style="min-width: 60px;">
+              <label>Kp</label>
+              <input id="inKp" type="number" step="0.1" value="14.0" />
+            </div>
+            <div class="field" style="min-width: 60px;">
+              <label>Ki</label>
+              <input id="inKi" type="number" step="0.05" value="0.25" />
+            </div>
+            <div class="field" style="min-width: 60px;">
+              <label>Kd</label>
+              <input id="inKd" type="number" step="0.1" value="4.0" />
+            </div>
+            <button onclick="sendPid()">Set PID</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let client = null;
+    const maxPoints = 60;
+
+    const ctx = document.getElementById('telemetryChart').getContext('2d');
+    const chart = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          { label: 'Setpoint (°C)', data: [], borderColor: '#60a5fa', borderDash: [5, 5], yAxisID: 'yTemp', tension: 0.2, pointRadius: 0 },
+          { label: 'Suhu (°C)', data: [], borderColor: '#22c55e', yAxisID: 'yTemp', tension: 0.25, pointRadius: 1 },
+          { label: 'PWM PTC', data: [], borderColor: '#f97316', yAxisID: 'yPwm', tension: 0.2, pointRadius: 0 },
+          { label: 'PWM Fan', data: [], borderColor: '#06b6d4', yAxisID: 'yPwm', tension: 0.2, pointRadius: 0 }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          x: { ticks: { color: '#94a3b8', maxTicksLimit: 8 }, grid: { color: '#1e293b' } },
+          yTemp: { type: 'linear', position: 'left', ticks: { color: '#22c55e' }, title: { display: true, text: 'Suhu (°C)', color: '#94a3b8' } },
+          yPwm: { type: 'linear', position: 'right', min: 0, max: 260, ticks: { color: '#f97316' }, grid: { drawOnChartArea: false }, title: { display: true, text: 'PWM (0-255)', color: '#94a3b8' } }
+        },
+        plugins: { legend: { labels: { color: '#f8fafc' } } }
+      }
+    });
+
+    function setStatus(connected) {
+      const badge = document.getElementById('statusBadge');
+      const btn = document.getElementById('btnConnect');
+      if (connected) {
+        badge.textContent = 'Connected';
+        badge.className = 'badge connected';
+        btn.textContent = 'Disconnect';
+        btn.className = 'danger';
+      } else {
+        badge.textContent = 'Disconnected';
+        badge.className = 'badge disconnected';
+        btn.textContent = 'Connect';
+        btn.className = '';
+      }
+    }
+
+    function toggleConnect() {
+      if (client && client.connected) {
+        client.end();
+        setStatus(false);
+        return;
+      }
+      const url = document.getElementById('brokerUrl').value.trim();
+      const prefix = document.getElementById('topicPrefix').value.trim().replace(/\/+$/, '');
+      const telemetryTopic = prefix + '/telemetry';
+
+      client = mqtt.connect(url, { clientId: 'web-cps-' + Math.random().toString(16).slice(2, 8) });
+
+      client.on('connect', () => {
+        setStatus(true);
+        client.subscribe(telemetryTopic);
+      });
+
+      client.on('message', (topic, message) => {
+        try {
+          const d = JSON.parse(message.toString());
+          updateDashboard(d);
+        } catch (e) {
+          console.error('JSON parse error:', e);
+        }
+      });
+
+      client.on('close', () => setStatus(false));
+      client.on('error', () => setStatus(false));
+    }
+
+    function sendCmd(cmdStr) {
+      if (!client || !client.connected) {
+        alert('Hubungkan MQTT terlebih dahulu (klik Connect).');
+        return;
+      }
+      const prefix = document.getElementById('topicPrefix').value.trim().replace(/\/+$/, '');
+      client.publish(prefix + '/cmd', cmdStr);
+    }
+
+    function sendPid() {
+      const kp = document.getElementById('inKp').value;
+      const ki = document.getElementById('inKi').value;
+      const kd = document.getElementById('inKd').value;
+      sendCmd(`PID=${kp},${ki},${kd}`);
+    }
+
+    function updateDashboard(d) {
+      document.getElementById('valSrc').textContent = d.src || '-';
+      document.getElementById('valTemp').textContent = d.temp !== null ? d.temp.toFixed(2) + ' °C' : 'ERR';
+      const shtTxt = d.sht_t !== null ? `${d.sht_t.toFixed(1)}°C (${d.sht_h}%)` : 'ERR';
+      const dhtTxt = d.dht_t !== null ? `${d.dht_t.toFixed(1)}°C (${d.dht_h}%)` : 'ERR';
+      document.getElementById('valSensors').textContent = `SHT31: ${shtTxt} | DHT11: ${dhtTxt}`;
+
+      document.getElementById('valSp').textContent = d.sp.toFixed(2) + ' °C';
+      document.getElementById('valMode').textContent = d.mode;
+      document.getElementById('valPid').textContent = d.pid.toFixed(1) + ' %';
+      document.getElementById('valTunings').textContent = `Kp:${d.kp} Ki:${d.ki} Kd:${d.kd}`;
+      document.getElementById('valPtc').textContent = `${d.ptc} / 255`;
+      document.getElementById('valMaxPtc').textContent = `Max PTC: ${d.max_ptc}`;
+      document.getElementById('valFan').textContent = `${d.fan} / 255`;
+      document.getElementById('valMinFan').textContent = `Min Fan: ${d.min_fan}`;
+
+      const now = new Date().toLocaleTimeString('id-ID', { hour12: false });
+      chart.data.labels.push(now);
+      chart.data.datasets[0].data.push(d.sp);
+      chart.data.datasets[1].data.push(d.temp);
+      chart.data.datasets[2].data.push(d.ptc);
+      chart.data.datasets[3].data.push(d.fan);
+
+      if (chart.data.labels.length > maxPoints) {
+        chart.data.labels.shift();
+        chart.data.datasets.forEach(ds => ds.data.shift());
+      }
+      chart.update();
+    }
+
+    function clearChart() {
+      chart.data.labels = [];
+      chart.data.datasets.forEach(ds => ds.data = []);
+      chart.update();
+    }
+  </script>
+</body>
+</html>
